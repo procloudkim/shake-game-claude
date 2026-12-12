@@ -18,9 +18,10 @@
 </head>
 <body>
 <h1>📱 흔들어서 커밋하기</h1>
-<p>휴대폰을 흔들어 게이지를 100%까지 채우세요. 센서를 쓸 수 없으면 버튼을 연타하세요.</p>
+<p>흔들 때마다 커밋 메시지가 뒤섞입니다. 100%가 되는 순간의 조합이 커밋 메시지가 됩니다. 휴대폰을 흔들어 게이지를 채우세요. 센서를 쓸 수 없으면 버튼을 연타하세요.</p>
 <progress id="gauge" max="100" value="0" aria-label="게이지"></progress>
 <p><strong id="pct">0%</strong></p>
+<p id="slots" style="font:1.2rem monospace;color:#3fb950">feat(?): ? ?</p>
 <p id="status" aria-live="polite"></p>
 <button id="start">시작하기</button>
 <button id="tap" hidden>👊 탭해서 채우기</button>
@@ -36,13 +37,15 @@ const SHAKE_DELTA = 15;  // m/s² change between readings that counts as a shake
 const SHAKE_GAIN = 3, TAP_GAIN = 5, DECAY = 0.4;  // gauge points
 let gauge = 0, shakes = 0, taps = 0, startedAt = 0, playing = false, last = null, timer = null;
 
-function commitMessage(sec, shakes, taps) {
-  const types = ['feat', 'fix', 'chore', 'perf'];
-  const how = shakes >= taps ? `${shakes} shakes` : `${taps} taps`;
-  const type = types[(shakes + taps) % types.length];
-  return `${type}(gauge): fill shake gauge to 100% in ${sec.toFixed(1)}s\n\n- input: ${how}\n- sensor shakes: ${shakes}, button taps: ${taps}\n- finished at ${new Date().toISOString()}`;
+// slot machine: every shake/tap rerolls the four slots; the combo on screen at 100% becomes the commit
+const POOLS = [['feat','fix','chore','perf','refactor','docs'], ['gauge','auth','ui','api','cache','deps'],
+  ['add','remove','rewrite','untangle','speed up','rename'], ['the sensor loop','a flaky test','dark mode','the retry logic','legacy code','typos']];
+let slots = POOLS.map(p => p[0]);
+const reroll = () => { slots = POOLS.map(p => p[Math.floor(Math.random() * p.length)]); $('slots').textContent = `${slots[0]}(${slots[1]}): ${slots[2]} ${slots[3]}`; };
+function commitMessage(sec, shakes, taps, s) {
+  return `${s[0]}(${s[1]}): ${s[2]} ${s[3]}\n\nShaken loose in ${sec.toFixed(1)}s (${shakes} shakes, ${taps} taps).`;
 }
-console.assert(commitMessage(3.21, 10, 2).startsWith('fix(gauge): fill shake gauge to 100% in 3.2s'), 'commitMessage');
+console.assert(commitMessage(3.21, 1, 2, ['fix','ui','add','x']).startsWith('fix(ui): add x\n\nShaken loose in 3.2s'), 'commitMessage');
 
 function add(points) {
   if (!playing) return;
@@ -56,7 +59,7 @@ function win() {
   playing = false;
   clearInterval(timer);
   $('tap').hidden = true;
-  $('msg').textContent = commitMessage((Date.now() - startedAt) / 1000, shakes, taps);
+  $('msg').textContent = commitMessage((Date.now() - startedAt) / 1000, shakes, taps, slots);
   $('result').hidden = false;
   $('status').textContent = '성공했습니다!';
   navigator.vibrate?.(200);
@@ -67,7 +70,7 @@ function onMotion(e) {
   if (!a || a.x == null) return;
   if (last) {
     const d = Math.abs(a.x - last.x) + Math.abs(a.y - last.y) + Math.abs(a.z - last.z);
-    if (d > SHAKE_DELTA) { shakes++; add(SHAKE_GAIN); }
+    if (d > SHAKE_DELTA && playing) { shakes++; reroll(); add(SHAKE_GAIN); }
   }
   last = { x: a.x, y: a.y, z: a.z };
 }
@@ -96,7 +99,7 @@ async function start() {
 
 $('start').onclick = start;
 $('again').onclick = start;
-$('tap').onclick = () => { taps++; add(TAP_GAIN); };
+$('tap').onclick = () => { if (!playing) return; taps++; reroll(); add(TAP_GAIN); };
 $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText($('msg').textContent); $('status').textContent = '복사했습니다.'; }
   catch { $('status').textContent = '복사하지 못했습니다. 직접 선택해 복사하세요.'; }
