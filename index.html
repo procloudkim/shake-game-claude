@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>흔들어서 커밋하기</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 28rem; margin: 0 auto; padding: 1.5rem; text-align: center; background: #0d1117; color: #e6edf3; }
+  h1 { font-size: 1.5rem; }
+  progress { width: 100%; height: 2rem; accent-color: #2ea043; }
+  button { font-size: 1.1rem; padding: .9rem 1.2rem; margin: .4rem; border: 0; border-radius: .6rem; background: #238636; color: #fff; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #58a6ff; outline-offset: 2px; }
+  button[hidden] { display: none; }
+  #tap { background: #1f6feb; width: 100%; padding: 1.5rem; font-size: 1.3rem; }
+  pre { text-align: left; white-space: pre-wrap; background: #161b22; border: 1px solid #30363d; padding: 1rem; border-radius: .6rem; }
+  #status { min-height: 1.5em; color: #8b949e; }
+</style>
+</head>
+<body>
+<h1>📱 흔들어서 커밋하기</h1>
+<p>휴대폰을 흔들어 게이지를 100%까지 채우세요. 센서를 쓸 수 없으면 버튼을 연타하세요.</p>
+<progress id="gauge" max="100" value="0" aria-label="게이지"></progress>
+<p><strong id="pct">0%</strong></p>
+<p id="status" aria-live="polite"></p>
+<button id="start">시작하기</button>
+<button id="tap" hidden>👊 탭해서 채우기</button>
+<div id="result" hidden>
+  <h2>🎉 성공! 커밋 메시지</h2>
+  <pre id="msg"></pre>
+  <button id="copy">복사</button>
+  <button id="again">다시 하기</button>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const SHAKE_DELTA = 15;  // m/s² change between readings that counts as a shake
+const SHAKE_GAIN = 3, TAP_GAIN = 5, DECAY = 0.4;  // gauge points
+let gauge = 0, shakes = 0, taps = 0, startedAt = 0, playing = false, last = null, timer = null;
+
+function commitMessage(sec, shakes, taps) {
+  const types = ['feat', 'fix', 'chore', 'perf'];
+  const how = shakes >= taps ? `${shakes} shakes` : `${taps} taps`;
+  const type = types[(shakes + taps) % types.length];
+  return `${type}(gauge): fill shake gauge to 100% in ${sec.toFixed(1)}s\n\n- input: ${how}\n- sensor shakes: ${shakes}, button taps: ${taps}\n- finished at ${new Date().toISOString()}`;
+}
+console.assert(commitMessage(3.21, 10, 2).startsWith('fix(gauge): fill shake gauge to 100% in 3.2s'), 'commitMessage');
+
+function add(points) {
+  if (!playing) return;
+  gauge = Math.max(0, Math.min(100, gauge + points));
+  $('gauge').value = gauge;
+  $('pct').textContent = Math.floor(gauge) + '%';
+  if (gauge >= 100) win();
+}
+
+function win() {
+  playing = false;
+  clearInterval(timer);
+  $('tap').hidden = true;
+  $('msg').textContent = commitMessage((Date.now() - startedAt) / 1000, shakes, taps);
+  $('result').hidden = false;
+  $('status').textContent = '성공했습니다!';
+  navigator.vibrate?.(200);
+}
+
+function onMotion(e) {
+  const a = e.accelerationIncludingGravity;
+  if (!a || a.x == null) return;
+  if (last) {
+    const d = Math.abs(a.x - last.x) + Math.abs(a.y - last.y) + Math.abs(a.z - last.z);
+    if (d > SHAKE_DELTA) { shakes++; add(SHAKE_GAIN); }
+  }
+  last = { x: a.x, y: a.y, z: a.z };
+}
+
+async function start() {
+  let sensor = false;
+  if ('DeviceMotionEvent' in window) {
+    try {
+      // iOS 13+ needs an explicit permission request from a user gesture
+      const ok = typeof DeviceMotionEvent.requestPermission !== 'function'
+        || await DeviceMotionEvent.requestPermission() === 'granted';
+      if (ok) { window.addEventListener('devicemotion', onMotion); sensor = true; }
+    } catch { /* denied or unsupported: fall back to button */ }
+  }
+  gauge = shakes = taps = 0; last = null;
+  playing = true; startedAt = Date.now();
+  add(0);
+  $('start').hidden = true;
+  $('result').hidden = true;
+  $('tap').hidden = false;
+  $('tap').focus();
+  $('status').textContent = sensor ? '흔드세요! (버튼도 됩니다)' : '센서 권한이 없어 버튼으로 플레이합니다.';
+  clearInterval(timer);
+  timer = setInterval(() => add(-DECAY), 100);
+}
+
+$('start').onclick = start;
+$('again').onclick = start;
+$('tap').onclick = () => { taps++; add(TAP_GAIN); };
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('msg').textContent); $('status').textContent = '복사했습니다.'; }
+  catch { $('status').textContent = '복사하지 못했습니다. 직접 선택해 복사하세요.'; }
+};
+</script>
+</body>
+</html>
